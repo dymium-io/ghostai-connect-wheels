@@ -1,0 +1,26 @@
+ghostai-connect-wheels
+Copyright 2026 Dymium, Inc.
+
+The build scripts, pins and workflow in this repository are licensed under
+the Apache License, Version 2.0 (see LICENSE).
+
+This repository builds and redistributes third-party software. Nothing here
+changes its licenses:
+
+- PyCA cryptography (https://github.com/pyca/cryptography). Each wheel
+  published as a release of this repository is PyCA cryptography, built
+  unmodified from PyCA's source distribution. It is dual licensed under the
+  Apache License, Version 2.0, or the BSD 3-Clause License, at your option
+  (SPDX: Apache-2.0 OR BSD-3-Clause). Each wheel carries PyCA's license files
+  in cryptography-<version>.dist-info/licenses/ (LICENSE, LICENSE.APACHE,
+  LICENSE.BSD).
+
+  build/build-requirements.txt is copied unchanged from PyCA cryptography at
+  the commit named in build/pins.sh, and is under PyCA's licenses.
+
+- OpenSSL (https://www.openssl.org). Each wheel links OpenSSL statically.
+  OpenSSL 3.0 and later is licensed under the Apache License, Version 2.0.
+
+- Rust crates. Each wheel contains the Rust crates PyCA cryptography depends
+  on, each under its own license, listed in the CycloneDX SBOM in
+  cryptography-<version>.dist-info/sboms/.

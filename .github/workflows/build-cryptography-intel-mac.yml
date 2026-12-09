@@ -1,0 +1,185 @@
+name: Build cryptography for Intel Macs
+
+# PyCA cryptography 49.0.0 and later publish no x86_64 macOS wheel. This
+# workflow builds that one wheel with build/build.sh, from PyCA's sdist, using
+# PyCA's recipe and every input pinned in build/pins.sh. PyCA's own test suite
+# then runs against it on an Intel runner, and the wheel is published as an
+# asset of the release cryptography-<version>-macos-x86_64 with a GitHub
+# artifact attestation (SLSA build provenance) from this workflow.
+#
+# Consumers pin the wheel by that asset's URL and sha256, and accept it only
+# with this workflow's attestation. Verify it yourself with:
+#
+#   gh attestation verify <wheel> --repo <owner>/<this repository> \
+#     --signer-workflow <owner>/<this repository>/.github/workflows/build-cryptography-intel-mac.yml \
+#     --source-ref refs/heads/main --deny-self-hosted-runners
+#
+# Before anything is built, verify-sdist checks that the sdist is the one
+# pins.sh pins and that its PEP 740 attestation verifies as published by
+# pyca/cryptography, with the hash-locked tools in build/verify-requirements.txt.
+#
+# Run it by hand on main (`gh workflow run build-cryptography-intel-mac.yml`)
+# after changing pins.sh. It takes no inputs: what it builds is what the
+# reviewed pins say. A release that already exists is never replaced, because
+# consumers pin that file's hash.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-cryptography-intel-mac
+  cancel-in-progress: false
+
+jobs:
+  verify-sdist:
+    name: PyCA published the sdist (PEP 740)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Require main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::run this workflow on main, not ${REF}"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify the pinned sdist's attestation
+        run: |
+          source build/pins.sh
+          sdist="$RUNNER_TEMP/cryptography-${CRYPTOGRAPHY_VERSION}.tar.gz"
+          curl -fsSLo "$sdist" "https://files.pythonhosted.org/packages/source/c/cryptography/cryptography-${CRYPTOGRAPHY_VERSION}.tar.gz"
+          shasum -a 256 -c <<< "$CRYPTOGRAPHY_SDIST_SHA256 *$sdist"
+          python -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/python" -m pip install --require-hashes --only-binary :all: \
+            -r build/verify-requirements.txt
+          "$RUNNER_TEMP/tools/bin/python" -m pypi_attestations verify pypi \
+            --repository https://github.com/pyca/cryptography "$sdist"
+
+  build:
+    name: Build and test the wheel (macOS x86_64)
+    needs: verify-sdist
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # The last version listed is the default python3. The wheel is abi3, so
+      # one build serves every version from 3.10 to 3.13.
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: |
+            3.10
+            3.11
+            3.13
+            3.12
+
+      - name: Build the wheel
+        env:
+          WORK_DIR: ${{ runner.temp }}/build
+        run: PYTHON=python3.12 build/build.sh dist/
+
+      # PyCA's tests ship in the sdist build.sh verified. The test tools are
+      # not hash-locked: they run here only and never reach the wheel.
+      - name: PyCA's test suite against the wheel (Python 3.10)
+        env:
+          WORK_DIR: ${{ runner.temp }}/build
+        run: |
+          source build/pins.sh
+          mkdir "$WORK_DIR/tests"
+          tar zxf "$WORK_DIR/cryptography.tar.gz" -C "$WORK_DIR/tests" --strip-components 1
+          python3.10 -m venv "$WORK_DIR/test-venv"
+          "$WORK_DIR/test-venv/bin/python" -m pip install --no-deps "dist/$WHEEL_NAME"
+          "$WORK_DIR/test-venv/bin/python" -m pip install "cryptography_vectors==$CRYPTOGRAPHY_VERSION" \
+            cffi "pytest>=7.4" pytest-benchmark pytest-xdist "pretend>=0.7" "certifi>=2024"
+          cd "$WORK_DIR/tests"
+          "$WORK_DIR/test-venv/bin/python" -m pytest tests/ -n auto -v --tb=short \
+            -p no:cacheprovider --benchmark-disable
+
+      - name: Import on every other supported Python
+        run: |
+          source build/pins.sh
+          for v in 3.11 3.12 3.13; do
+            "python$v" -m venv "$RUNNER_TEMP/import-$v"
+            "$RUNNER_TEMP/import-$v/bin/python" -m pip install --no-deps cffi "dist/$WHEEL_NAME"
+            "$RUNNER_TEMP/import-$v/bin/python" -c "import platform, cryptography; from cryptography.hazmat.backends.openssl.backend import backend; print(platform.python_version(), platform.machine(), cryptography.__version__, backend.openssl_version_text())"
+          done
+
+      - name: Upload the wheel
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cryptography-intel-mac
+          path: dist/
+          if-no-files-found: error
+
+  # Separate job: only it can write the release and mint an attestation, and it
+  # runs nothing from the build but the files it publishes.
+  publish:
+    name: Attest and publish the wheel
+    needs: [verify-sdist, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Download the wheel
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cryptography-intel-mac
+          path: dist/
+
+      - name: Refuse a release that already exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          source build/pins.sh
+          tag="cryptography-${CRYPTOGRAPHY_VERSION}-macos-x86_64"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::release $tag exists; its wheel is what consumers pin, so it is never replaced"
+            exit 1
+          fi
+          (cd dist && shasum -a 256 -c "$WHEEL_NAME.sha256")
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.whl
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          source build/pins.sh
+          tag="cryptography-${CRYPTOGRAPHY_VERSION}-macos-x86_64"
+          notes="PyCA cryptography ${CRYPTOGRAPHY_VERSION} for x86_64 macOS (Intel Macs), built from PyCA's sdist (sha256 ${CRYPTOGRAPHY_SDIST_SHA256}) with ${OPENSSL_VERSION} linked statically, by build/build.sh at ${SHA}. PyCA publishes no x86_64 macOS wheel for this version. sha256 $(cut -d' ' -f1 "dist/$WHEEL_NAME.sha256")."
+          gh release create "$tag" --target "$SHA" \
+            --title "cryptography ${CRYPTOGRAPHY_VERSION} for Intel Macs" \
+            --notes "$notes" "dist/$WHEEL_NAME" "dist/$WHEEL_NAME.sha256"

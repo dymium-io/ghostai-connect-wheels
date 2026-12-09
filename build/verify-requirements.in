@@ -1,0 +1,3 @@
+# The tool the sdist-verify job runs: PEP 740 verification of PyCA's sdist.
+# Regenerate verify-requirements.txt with the command in its header.
+pypi-attestations
