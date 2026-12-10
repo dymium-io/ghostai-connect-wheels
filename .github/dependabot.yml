@@ -1,0 +1,21 @@
+# Dependabot keeps the SHA pins in .github/workflows/ and updates the version
+# comment beside each one.
+#
+# Not covered here:
+# - build/pins.sh (cryptography, OpenSSL, Rust) is shell, which no Dependabot
+#   ecosystem reads. .github/workflows/check-upstream.yml opens an issue when
+#   PyPI has a newer cryptography than pins.sh.
+# - build/*.txt gets no version updates: for pip they would also rewrite
+#   build-requirements.txt, which is PyCA's file copied unchanged. Security
+#   updates can still open a PR against it; close that one and move to the
+#   PyCA release whose build-requirements.txt carries the fix.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
