@@ -5,13 +5,18 @@
 # - build/pins.sh (cryptography, OpenSSL, Rust) is shell, which no Dependabot
 #   ecosystem reads. .github/workflows/check-upstream.yml opens an issue when
 #   PyPI has a newer cryptography than pins.sh.
-# - build/ gets no pip pull requests, version or security. build-requirements.txt
-#   is PyCA's file for the pinned cryptography release, kept unchanged so the
-#   wheel is built the way PyCA builds it, and it changes only when pins.sh
-#   moves to a new cryptography. The ignore below is what stops security
-#   updates, which this file cannot otherwise turn off for one directory. It
-#   also covers verify-requirements.txt in the same directory: regenerate that
-#   by hand with the command in its header. Dependabot alerts still appear.
+# - The packages in build/build-requirements.txt get no pip pull requests,
+#   version or security. That file is PyCA's for the pinned cryptography
+#   release, kept unchanged so the wheel is built the way PyCA builds it, and it
+#   changes only when pins.sh moves to a new cryptography. The ignore below
+#   names each of its packages, because ignore is what stops security updates.
+#   cffi, pycparser and typing-extensions are also in verify-requirements.txt,
+#   so they stay ignored there too: regenerate that file by hand with the
+#   command in its header. Its other packages still get security updates.
+#   Dependabot alerts still appear for every package.
+# - build/ gets no pip version updates at all: open-pull-requests-limit: 0
+#   turns them off and leaves security updates on.
+#   When pins.sh moves to a new cryptography, update this list to match.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -26,5 +31,12 @@ updates:
     directory: /build
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     ignore:
-      - dependency-name: "*"
+      - dependency-name: cffi
+      - dependency-name: maturin
+      - dependency-name: pycparser
+      - dependency-name: setuptools
+      - dependency-name: tomli
+      - dependency-name: typing-extensions
+      - dependency-name: uv-build
