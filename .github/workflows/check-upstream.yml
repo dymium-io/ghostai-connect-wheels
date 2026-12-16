@@ -1,0 +1,47 @@
+name: Check for a newer cryptography
+
+# Dependabot cannot read build/pins.sh. Once a week this compares the
+# cryptography release pins.sh builds with the latest on PyPI, and opens an
+# issue when PyPI is ahead. Moving to it means re-checking every pin in
+# pins.sh (sdist hash, PyCA commit, OpenSSL, Rust) against that release's own
+# wheel build, then running build-cryptography-intel-mac.yml.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Compare pins.sh with PyPI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          pinned=$(gh api -H "Accept: application/vnd.github.raw" \
+            "repos/${REPO}/contents/build/pins.sh?ref=main" \
+            | sed -n 's/^export CRYPTOGRAPHY_VERSION="\([^"]*\)"$/\1/p')
+          latest=$(curl -fsS https://pypi.org/pypi/cryptography/json | jq -r .info.version)
+          if [ -z "$pinned" ] || [ -z "$latest" ] || [ "$latest" = null ]; then
+            echo "::error::could not read the pinned (${pinned:-none}) or latest (${latest:-none}) version"
+            exit 1
+          fi
+          echo "pins.sh builds ${pinned}; PyPI's latest is ${latest}"
+          [ "$latest" = "$pinned" ] && exit 0
+          title="cryptography ${latest} is on PyPI (pins.sh builds ${pinned})"
+          open=$(gh issue list --repo "$REPO" --state open --search "\"${title}\" in:title" \
+            --json title --jq "map(select(.title == \"${title}\")) | length")
+          if [ "$open" != 0 ]; then
+            echo "an open issue already says so"
+            exit 0
+          fi
+          gh issue create --repo "$REPO" --title "$title" --body \
+            "PyPI has cryptography ${latest}; build/pins.sh builds ${pinned}. Re-check every pin in pins.sh against PyPI's sdist and PyCA's wheel build for ${latest}, then run build-cryptography-intel-mac.yml on main."
